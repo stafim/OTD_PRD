@@ -663,7 +663,7 @@ export default function BroadcastPage() {
   const { toast } = useToast();
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
-  const [severity, setSeverity] = useState<"info" | "alerta" | "urgente" | "critico">("info");
+  const severity: "info" | "alerta" | "urgente" | "critico" = "info";
   const [geoFilter, setGeoFilter] = useState<GeoFilter>(null);
   const [driverFilter, setDriverFilter] = useState<DriverFilter>({});
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -715,7 +715,7 @@ export default function BroadcastPage() {
     }),
     onSuccess: (data: any) => {
       toast({ title: "Mensagem enviada!", description: `${data.totalSent} motorista(s) notificado(s).` });
-      setTitle(""); setMessage(""); setSeverity("info"); setGeoFilter(null);
+      setTitle(""); setMessage(""); setGeoFilter(null);
       setDriverFilter({}); setPreview(null);
       queryClient.refetchQueries({ queryKey: ["/api/broadcasts"] });
       fetchPreview();
@@ -764,24 +764,6 @@ export default function BroadcastPage() {
                 <CardDescription>Preencha os campos e defina o público-alvo antes de enviar</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label>Severidade</Label>
-                  <Select value={severity} onValueChange={(v) => setSeverity(v as typeof severity)}>
-                    <SelectTrigger data-testid="select-severity">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(SEVERITY_CONFIG).map(([key, cfg]) => (
-                        <SelectItem key={key} value={key}>
-                          <div className="flex items-center gap-2">
-                            <cfg.icon className="h-4 w-4" /> {cfg.label}
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
                 <div className="space-y-1.5">
                   <Label htmlFor="bc-title">Título <span className="text-destructive">*</span></Label>
                   <Input

@@ -103,6 +103,9 @@ export const drivers = pgTable("drivers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
   cpf: varchar("cpf", { length: 14 }).notNull().unique(),
+  rg: varchar("rg", { length: 20 }),
+  cnpj: varchar("cnpj", { length: 20 }),
+  companyName: text("company_name"),
   phone: varchar("phone", { length: 20 }).notNull(),
   email: varchar("email", { length: 255 }),
   birthDate: date("birth_date"),
@@ -146,6 +149,9 @@ export const insertDriverSchema = createInsertSchema(drivers).omit({
   createdAt: true,
 }).extend({
   cpf: z.string().min(11, "CPF inválido").max(14),
+  rg: z.string().optional().or(z.literal("")),
+  cnpj: z.string().optional().or(z.literal("")),
+  companyName: z.string().optional().or(z.literal("")),
   phone: z.string().min(10, "Telefone inválido"),
   email: z.string().email("Email inválido").optional().or(z.literal("")),
   modality: z.enum(["pj", "clt", "agregado"]),
@@ -155,6 +161,32 @@ export const insertDriverSchema = createInsertSchema(drivers).omit({
 
 export type InsertDriver = z.infer<typeof insertDriverSchema>;
 export type Driver = typeof drivers.$inferSelect;
+
+// LGPD - Driver deletion requests
+export const driverDeletionRequests = pgTable("driver_deletion_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  driverId: varchar("driver_id").notNull().references(() => drivers.id, { onDelete: "cascade" }),
+  channel: text("channel").notNull(),
+  notes: text("notes"),
+  status: text("status").notNull().default("em_aberto"),
+  completionNotes: text("completion_notes"),
+  completedAt: timestamp("completed_at"),
+  completedByUserId: varchar("completed_by_user_id"),
+  completedByUserName: text("completed_by_user_name"),
+  requestedByUserId: varchar("requested_by_user_id"),
+  requestedByUserName: text("requested_by_user_name"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertDriverDeletionRequestSchema = createInsertSchema(driverDeletionRequests).omit({
+  id: true,
+  createdAt: true,
+}).extend({
+  channel: z.string().min(1, "Canal é obrigatório"),
+});
+
+export type InsertDriverDeletionRequest = z.infer<typeof insertDriverDeletionRequestSchema>;
+export type DriverDeletionRequest = typeof driverDeletionRequests.$inferSelect;
 
 // ============== MONTADORAS (Manufacturers) ==============
 export const manufacturers = pgTable("manufacturers", {
@@ -358,11 +390,16 @@ export const vehiclesRelations = relations(vehicles, ({ one, many }) => ({
   transports: many(transports),
 }));
 
+const emptyToNull = z.string().trim().transform((v) => (v === "" ? null : v)).nullable();
+
 export const insertVehicleSchema = createInsertSchema(vehicles).omit({
   createdAt: true,
 }).extend({
   chassi: z.string().min(7, "Chassi deve ter no mínimo 7 caracteres").max(50),
   status: z.enum(["pre_estoque", "em_estoque", "despachado", "entregue", "retirado"]).optional(),
+  clientId: emptyToNull.optional(),
+  yardId: emptyToNull.optional(),
+  manufacturerId: emptyToNull.optional(),
 });
 
 export type InsertVehicle = z.infer<typeof insertVehicleSchema>;
@@ -517,6 +554,7 @@ export const transports = pgTable("transports", {
   checkinOdometerPhoto: text("checkin_odometer_photo"),
   checkinFuelLevelPhoto: text("checkin_fuel_level_photo"),
   checkinDamagePhotos: text("checkin_damage_photos").array(),
+  checkinInteriorPhotos: text("checkin_interior_photos").array(),
   checkinSelfiePhoto: text("checkin_selfie_photo"),
   checkinNotes: text("checkin_notes"),
   // Check-out fields (delivery to client)
@@ -529,6 +567,7 @@ export const transports = pgTable("transports", {
   checkoutOdometerPhoto: text("checkout_odometer_photo"),
   checkoutFuelLevelPhoto: text("checkout_fuel_level_photo"),
   checkoutDamagePhotos: text("checkout_damage_photos").array(),
+  checkoutInteriorPhotos: text("checkout_interior_photos").array(),
   checkoutSelfiePhoto: text("checkout_selfie_photo"),
   checkoutNotes: text("checkout_notes"),
   // Route information (calculated when transport is created)
@@ -599,6 +638,7 @@ export const insertTransportSchema = createInsertSchema(transports).omit({
   checkinOdometerPhoto: z.string().optional(),
   checkinFuelLevelPhoto: z.string().optional(),
   checkinDamagePhotos: z.array(z.string()).optional(),
+  checkinInteriorPhotos: z.array(z.string()).optional(),
   checkinSelfiePhoto: z.string().optional(),
   checkinNotes: z.string().optional(),
   // Check-out fields
@@ -610,6 +650,7 @@ export const insertTransportSchema = createInsertSchema(transports).omit({
   checkoutOdometerPhoto: z.string().optional(),
   checkoutFuelLevelPhoto: z.string().optional(),
   checkoutDamagePhotos: z.array(z.string()).optional(),
+  checkoutInteriorPhotos: z.array(z.string()).optional(),
   checkoutSelfiePhoto: z.string().optional(),
   checkoutNotes: z.string().optional(),
 });
@@ -755,6 +796,7 @@ export const menuFeatures = [
   { key: "avaliacao", label: "Avaliação", group: "Motorista" },
   { key: "criterios-avaliacao", label: "Critérios de Avaliação", group: "Motorista" },
   { key: "broadcast", label: "Broadcast", group: "Motorista" },
+  { key: "informe-exclusao", label: "Informe de Exclusão LGPD", group: "Motorista" },
   { key: "jornada-veiculo", label: "Jornada do Veículo", group: "Relatórios" },
   { key: "relatorio-avarias", label: "Relatório de Avarias", group: "Relatórios" },
   { key: "relatorio-propostas", label: "Propostas de Transporte", group: "Relatórios" },
@@ -786,7 +828,27 @@ export const menuFeatures = [
   { key: "criar-usuarios", label: "Criar/Editar Usuários", group: "Configurações" },
   { key: "push-mensagens", label: "Mensagens", group: "Configurações" },
   { key: "ranking-config", label: "Ranking Motoristas (config)", group: "Configurações" },
+  { key: "controle-versao", label: "Controle de Versão", group: "Configurações" },
 ] as const;
+
+// ============== SYSTEM VERSIONS (CONTROLE DE VERSÃO) ==============
+export const systemVersions = pgTable("system_versions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  type: varchar("type", { length: 10 }).notNull(), // "web" | "app"
+  version: varchar("version", { length: 50 }).notNull(),
+  description: text("description"),
+  deployDate: timestamp("deploy_date").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertSystemVersionSchema = createInsertSchema(systemVersions, {
+  type: z.enum(["web", "app"]),
+  version: z.string().min(1, "Informe a versão"),
+  deployDate: z.coerce.date(),
+}).omit({ id: true, createdAt: true });
+
+export type InsertSystemVersion = z.infer<typeof insertSystemVersionSchema>;
+export type SystemVersion = typeof systemVersions.$inferSelect;
 
 export const rolePermissions = pgTable("role_permissions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -821,13 +883,14 @@ export const expenseTypeEnum = pgEnum("expense_type", [
   "multa",
   "estacionamento",
   "lavagem",
+  "passagem",
   "outros"
 ]);
 
 export const expenseSettlements = pgTable("expense_settlements", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   transportId: varchar("transport_id").notNull().references(() => transports.id),
-  driverId: varchar("driver_id").notNull().references(() => drivers.id),
+  driverId: varchar("driver_id").references(() => drivers.id),
   status: expenseSettlementStatusEnum("status").default("pendente"),
   
   // Resumo enviado pelo motorista
@@ -848,6 +911,7 @@ export const expenseSettlements = pgTable("expense_settlements", {
   reviewedAt: timestamp("reviewed_at"),          // Quando foi analisado
   approvedAt: timestamp("approved_at"),          // Quando foi aprovado
   signedAt: timestamp("signed_at"),              // Quando foi assinado
+  driverFinishedSubmissionAt: timestamp("driver_finished_submission_at"), // Quando o motorista clicou "Finalizar envio" no app
   
   // Usuário que analisou
   reviewedByUserId: varchar("reviewed_by_user_id").references(() => systemUsers.id),
@@ -886,6 +950,7 @@ export const expenseSettlementItems = pgTable("expense_settlement_items", {
   settlementId: varchar("settlement_id").notNull().references(() => expenseSettlements.id),
   type: expenseTypeEnum("type").notNull(),
   description: text("description"),
+  country: varchar("country", { length: 10 }),  // BR, AR, CL, PE, UY
   currency: varchar("currency", { length: 10 }).notNull().default("BRL"), // BRL, ARS, CLP, PEN, UYU
   amount: text("amount").notNull(),         // Valor na moeda selecionada
   photoUrl: text("photo_url").notNull(),    // Foto do comprovante

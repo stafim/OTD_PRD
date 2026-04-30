@@ -368,6 +368,24 @@ export function DriverDocsDialog({
     },
   });
 
+  const toggleAptoMutation = useMutation({
+    mutationFn: (newIsApto: boolean) =>
+      apiRequest("PATCH", `/api/drivers/${driverId}/apto`, { isApto: newIsApto }),
+    onSuccess: (_, newIsApto) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/drivers", driverId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/drivers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/drivers", driverId, "profile"] });
+      toast({
+        title: newIsApto
+          ? "Motorista marcado como Apto para Serviço"
+          : "Motorista marcado como Inapto",
+      });
+    },
+    onError: () => {
+      toast({ title: "Erro ao atualizar aptidão", variant: "destructive" });
+    },
+  });
+
   const handleUpload = async (file: File, field: PhotoField) => {
     setUploadingField(field);
     try {
@@ -443,10 +461,10 @@ export function DriverDocsDialog({
               <CardContent className="grid gap-4 md:grid-cols-2">
                 {/* Apto para Serviço */}
                 <div className="flex flex-row items-start justify-between rounded-lg border p-4">
-                  <div className="space-y-1">
+                  <div className="space-y-1 flex-1">
                     <p className="text-base font-medium">Apto para Serviço</p>
                     <p className="text-xs text-muted-foreground">
-                      Calculado automaticamente pelo sistema
+                      Habilita o motorista a receber transportes
                     </p>
                     {!isApto && missingDocs.length > 0 && (
                       <div className="mt-2 flex flex-col gap-1">
@@ -462,24 +480,26 @@ export function DriverDocsDialog({
                       </div>
                     )}
                   </div>
-                  <div className="shrink-0 mt-0.5">
-                    {isApto ? (
-                      <div
-                        className="flex items-center gap-1.5 text-green-600"
-                        data-testid="status-apto-sim"
-                      >
-                        <CheckCircle2 className="h-6 w-6" />
-                        <span className="text-sm font-semibold">Sim</span>
-                      </div>
-                    ) : (
-                      <div
-                        className="flex items-center gap-1.5 text-destructive"
-                        data-testid="status-apto-nao"
-                      >
-                        <XCircle className="h-6 w-6" />
-                        <span className="text-sm font-semibold">Não</span>
-                      </div>
-                    )}
+                  <div className="shrink-0 mt-0.5 flex flex-col items-end gap-2">
+                    <div className="flex items-center gap-2">
+                      {isApto ? (
+                        <div className="flex items-center gap-1.5 text-green-600" data-testid="status-apto-sim">
+                          <CheckCircle2 className="h-5 w-5" />
+                          <span className="text-sm font-semibold">Apto</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-destructive" data-testid="status-apto-nao">
+                          <XCircle className="h-5 w-5" />
+                          <span className="text-sm font-semibold">Inapto</span>
+                        </div>
+                      )}
+                      <Switch
+                        checked={isApto}
+                        onCheckedChange={(checked) => toggleAptoMutation.mutate(checked)}
+                        disabled={toggleAptoMutation.isPending}
+                        data-testid="switch-driver-apto"
+                      />
+                    </div>
                   </div>
                 </div>
 

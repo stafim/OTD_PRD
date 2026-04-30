@@ -8,6 +8,13 @@
       "when": 1776918314033,
       "tag": "0000_baseline_db",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1777418159749,
+      "tag": "0001_schema_sync",
+      "breakpoints": true
     }
   ]
 }

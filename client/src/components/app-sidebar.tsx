@@ -50,6 +50,7 @@ import {
   Bell,
   BarChart3,
   Contact,
+  GitBranch,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -146,6 +147,11 @@ const motoristaItems: MenuItem[] = [
     title: "Mensagens",
     url: "/broadcast",
     icon: Radio,
+  },
+  {
+    title: "Informe de Exclusão LGPD",
+    url: "/informe-exclusao",
+    icon: ShieldAlert,
   },
 ];
 
@@ -312,6 +318,11 @@ const configItems: MenuItem[] = [
     url: "/ranking-config",
     icon: Trophy,
   },
+  {
+    title: "Controle de Versão",
+    url: "/controle-versao",
+    icon: GitBranch,
+  },
 ];
 
 const roleLabels: Record<UserRole, string> = {
@@ -339,6 +350,7 @@ export const urlToFeatureKey: Record<string, string> = {
   "/avaliacao": "avaliacao",
   "/criterios-avaliacao": "criterios-avaliacao",
   "/broadcast": "broadcast",
+  "/informe-exclusao": "informe-exclusao",
   "/jornada-veiculo": "jornada-veiculo",
   "/relatorio-avarias": "relatorio-avarias",
   "/relatorio-propostas": "relatorio-propostas",
@@ -346,6 +358,7 @@ export const urlToFeatureKey: Record<string, string> = {
   "/observabilidade/engajamento": "observabilidade-engajamento",
   "/push-mensagens": "push-mensagens",
   "/ranking-config": "ranking-config",
+  "/controle-versao": "controle-versao",
   "/prestacao-de-contas": "prestacao-de-contas",
   "/dashboard-financeiro": "dashboard-financeiro",
   "/relatorio-patio": "relatorio-patio",
@@ -405,6 +418,14 @@ export function AppSidebar() {
     queryKey: ["/api/driver-evaluations/pending-transports"],
     refetchInterval: 30000,
   });
+
+  const { data: systemVersionsData } = useQuery<{ id: string; type: string; version: string; deployDate: string }[]>({
+    queryKey: ["/api/system-versions"],
+    enabled: !!user,
+  });
+  const latestWebVersion = (systemVersionsData || [])
+    .filter((v) => v.type === "web")
+    .sort((a, b) => new Date(b.deployDate).getTime() - new Date(a.deployDate).getTime())[0]?.version;
 
   const { data: pendingRateApprovals } = useQuery<any[]>({
     queryKey: ["/api/transport-rate-approvals"],
@@ -640,6 +661,14 @@ export function AppSidebar() {
               <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
                 {roleLabels[userRole] || userRole}
               </Badge>
+              {latestWebVersion && (
+                <span
+                  className="text-[10px] text-muted-foreground truncate"
+                  data-testid="text-system-version"
+                >
+                  v{latestWebVersion}
+                </span>
+              )}
             </div>
           </div>
           <Button

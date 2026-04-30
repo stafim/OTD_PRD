@@ -35,7 +35,8 @@ import {
   Wrench,
   Car,
   Building,
-  ImageOff
+  ImageOff,
+  Ticket
 } from "lucide-react";
 import type { 
   ExpenseSettlement, 
@@ -66,6 +67,7 @@ const expenseTypeLabels: Record<string, { label: string; icon: any }> = {
   multa: { label: "Multa", icon: AlertTriangle },
   estacionamento: { label: "Estacionamento", icon: Car },
   lavagem: { label: "Lavagem", icon: Car },
+  passagem: { label: "Passagem", icon: Ticket },
   outros: { label: "Outros", icon: Receipt },
 };
 

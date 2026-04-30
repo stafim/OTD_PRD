@@ -28,7 +28,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, X, CreditCard, FileText, IdCard, MapPin, FileCheck2, CheckCircle2, XCircle, AlertCircle, Plus, PenLine, Lock, Eye, EyeOff, UserCircle, User, Phone, Mail, Calendar, Briefcase, Save, UserPlus, Pencil, Shield, Camera, Hash, FileKey2, ToggleLeft, Smartphone, Copy } from "lucide-react";
+import { Loader2, X, CreditCard, FileText, IdCard, MapPin, FileCheck2, CheckCircle2, XCircle, AlertCircle, Plus, PenLine, Lock, Eye, EyeOff, UserCircle, User, Phone, Mail, Calendar, Briefcase, Save, UserPlus, Pencil, Shield, ShieldAlert, Camera, Hash, FileKey2, ToggleLeft, Smartphone, Copy } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 import type { Driver, Contract } from "@shared/schema";
 import { fetchAddressFromCep } from "@/lib/cep";
 import { getAccessToken } from "@/hooks/use-auth";
@@ -60,6 +63,9 @@ function isValidCPF(value: string): boolean {
 const driverFormSchema = z.object({
   name: z.string().min(2, "Nome é obrigatório"),
   cpf: z.string().min(11, "CPF inválido").max(14).refine(isValidCPF, { message: "CPF inválido" }),
+  rg: z.string().optional().or(z.literal("")),
+  cnpj: z.string().optional().or(z.literal("")),
+  companyName: z.string().optional().or(z.literal("")),
   phone: z.string().min(10, "Telefone é obrigatório"),
   email: z.string().email("Email inválido").optional().or(z.literal("")),
   birthDate: z.string().min(1, "Data de nascimento é obrigatória"),
@@ -116,6 +122,9 @@ export default function DriverFormPage() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const isEditing = id && id !== "novo";
+  const [showDeletionDialog, setShowDeletionDialog] = useState(false);
+  const [deletionChannel, setDeletionChannel] = useState<string>("");
+  const [deletionNotes, setDeletionNotes] = useState<string>("");
 
   const { data: driver, isLoading: driverLoading } = useQuery<Driver>({
     queryKey: ["/api/drivers", id],
@@ -167,6 +176,9 @@ export default function DriverFormPage() {
     defaultValues: {
       name: "",
       cpf: "",
+      rg: "",
+      cnpj: "",
+      companyName: "",
       phone: "",
       email: "",
       birthDate: "",
@@ -196,6 +208,31 @@ export default function DriverFormPage() {
     enabled: !!isEditing,
   });
 
+  const requestDeletionMutation = useMutation({
+    mutationFn: () =>
+      apiRequest("POST", "/api/driver-deletion-requests", {
+        driverId: id,
+        channel: deletionChannel,
+        notes: deletionNotes || undefined,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/driver-deletion-requests"] });
+      toast({
+        title: "Solicitação registrada",
+        description: "A solicitação de exclusão (LGPD) foi registrada no informe.",
+      });
+      setShowDeletionDialog(false);
+      setDeletionChannel("");
+      setDeletionNotes("");
+    },
+    onError: (err: any) => {
+      toast({
+        title: err?.message || "Erro ao registrar solicitação",
+        variant: "destructive",
+      });
+    },
+  });
+
   const updatePasswordMutation = useMutation({
     mutationFn: () => apiRequest("POST", `/api/drivers/${id}/update-password`, { password: newPassword }),
     onSuccess: () => {
@@ -214,6 +251,9 @@ export default function DriverFormPage() {
       form.reset({
         name: driver.name || "",
         cpf: driver.cpf || "",
+        rg: driver.rg || "",
+        cnpj: driver.cnpj || "",
+        companyName: driver.companyName || "",
         phone: driver.phone || "",
         email: driver.email || "",
         birthDate: driver.birthDate || "",
@@ -532,6 +572,45 @@ export default function DriverFormPage() {
                           <FormLabel className="flex items-center gap-1.5"><Hash className="h-3.5 w-3.5 text-muted-foreground" />CPF *</FormLabel>
                           <FormControl>
                             <Input {...field} placeholder="000.000.000-00" data-testid="input-driver-cpf" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="rg"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="flex items-center gap-1.5"><Hash className="h-3.5 w-3.5 text-muted-foreground" />RG</FormLabel>
+                          <FormControl>
+                            <Input {...field} value={field.value ?? ""} placeholder="00.000.000-0" data-testid="input-driver-rg" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="cnpj"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="flex items-center gap-1.5"><Hash className="h-3.5 w-3.5 text-muted-foreground" />CNPJ</FormLabel>
+                          <FormControl>
+                            <Input {...field} value={field.value ?? ""} placeholder="00.000.000/0000-00" data-testid="input-driver-cnpj" />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="companyName"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="flex items-center gap-1.5"><Hash className="h-3.5 w-3.5 text-muted-foreground" />Razão Social</FormLabel>
+                          <FormControl>
+                            <Input {...field} value={field.value ?? ""} placeholder="Razão Social da empresa" data-testid="input-driver-company-name" />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -1281,7 +1360,19 @@ export default function DriverFormPage() {
               </CardContent>
             </Card>
 
-            <div className="flex justify-end gap-4">
+            <div className="flex justify-end gap-4 flex-wrap">
+              {isEditing && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="text-destructive border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setShowDeletionDialog(true)}
+                  data-testid="button-request-deletion"
+                >
+                  <ShieldAlert className="h-4 w-4 mr-2" />
+                  Solicitou exclusão
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -1304,6 +1395,70 @@ export default function DriverFormPage() {
         </Form>
 
       </div>
+
+      <Dialog open={showDeletionDialog} onOpenChange={setShowDeletionDialog}>
+        <DialogContent data-testid="dialog-deletion-request">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-destructive" />
+              Solicitação de Exclusão (LGPD)
+            </DialogTitle>
+            <DialogDescription>
+              Registre a solicitação de exclusão do motorista <strong>{driver?.name}</strong>.
+              Informe por qual canal o motorista solicitou a exclusão dos seus dados.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="deletion-channel">Canal da solicitação *</Label>
+              <Select value={deletionChannel} onValueChange={setDeletionChannel}>
+                <SelectTrigger id="deletion-channel" data-testid="select-deletion-channel">
+                  <SelectValue placeholder="Selecione o canal..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                  <SelectItem value="email">E-mail</SelectItem>
+                  <SelectItem value="telefone">Telefone</SelectItem>
+                  <SelectItem value="app">Aplicativo</SelectItem>
+                  <SelectItem value="presencial">Presencial</SelectItem>
+                  <SelectItem value="outro">Outro</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="deletion-notes">Observações (opcional)</Label>
+              <Textarea
+                id="deletion-notes"
+                placeholder="Detalhes adicionais sobre a solicitação..."
+                value={deletionNotes}
+                onChange={(e) => setDeletionNotes(e.target.value)}
+                rows={3}
+                data-testid="input-deletion-notes"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowDeletionDialog(false)}
+              data-testid="button-cancel-deletion"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={!deletionChannel || requestDeletionMutation.isPending}
+              onClick={() => requestDeletionMutation.mutate()}
+              data-testid="button-confirm-deletion"
+            >
+              {requestDeletionMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Registrar solicitação
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

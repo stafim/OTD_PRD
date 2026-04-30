@@ -21,6 +21,8 @@ import DriverFormPage from "@/pages/drivers/form";
 import DriverProfilePage from "@/pages/drivers/profile";
 import DriverPerformancePage from "@/pages/drivers/performance";
 import DriverStatusPage from "@/pages/drivers/status";
+import DriverDeletionRequestsPage from "@/pages/drivers/deletion-requests";
+import SystemVersionsPage from "@/pages/system-versions/index";
 
 import ManufacturersPage from "@/pages/manufacturers/index";
 import ManufacturerFormPage from "@/pages/manufacturers/form";
@@ -140,6 +142,8 @@ function AuthenticatedRouter() {
     <Switch>
       <Route path="/" component={DashboardPage} />
       <Route path="/motoristas" component={DriversPage} />
+      <Route path="/informe-exclusao" component={DriverDeletionRequestsPage} />
+      <Route path="/controle-versao" component={SystemVersionsPage} />
       <Route path="/performance-motoristas" component={DriverPerformancePage} />
       <Route path="/status-motoristas" component={DriverStatusPage} />
       <Route path="/motoristas/:id/perfil" component={DriverProfilePage} />

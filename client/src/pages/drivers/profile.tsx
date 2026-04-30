@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/hooks/use-toast";
 import type { Contract } from "@shared/schema";
 import {
   Popover,
@@ -253,6 +254,23 @@ export default function DriverProfilePage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/contracts"] });
+    },
+  });
+
+  const { toast } = useToast();
+  const toggleAptoMutation = useMutation({
+    mutationFn: async (newIsApto: boolean) => {
+      return apiRequest("PATCH", `/api/drivers/${id}/apto`, { isApto: newIsApto });
+    },
+    onSuccess: (_, newIsApto) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/drivers", id, "profile"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/drivers"] });
+      toast({
+        title: newIsApto ? "Motorista marcado como Apto" : "Motorista marcado como Inapto",
+      });
+    },
+    onError: () => {
+      toast({ title: "Erro ao atualizar aptidão", variant: "destructive" });
     },
   });
 
@@ -585,16 +603,37 @@ export default function DriverProfilePage() {
                   <Activity className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm">Aptidão</span>
                 </div>
-                <Badge
-                  variant="outline"
-                  className={
-                    driver.isApto === "true"
-                      ? "text-green-600 border-green-300 bg-green-50 dark:bg-green-900/20"
-                      : "text-red-600 border-red-300"
-                  }
-                >
-                  {driver.isApto === "true" ? "Apto" : "Inapto"}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant="outline"
+                    className={
+                      driver.isApto === "true"
+                        ? "text-green-600 border-green-300 bg-green-50 dark:bg-green-900/20"
+                        : "text-red-600 border-red-300"
+                    }
+                    data-testid="badge-apto-status"
+                  >
+                    {driver.isApto === "true" ? "Apto" : "Inapto"}
+                  </Badge>
+                  <Button
+                    size="sm"
+                    variant={driver.isApto === "true" ? "outline" : "default"}
+                    onClick={() => toggleAptoMutation.mutate(driver.isApto !== "true")}
+                    disabled={toggleAptoMutation.isPending}
+                    data-testid="button-toggle-apto"
+                    className={
+                      driver.isApto === "true"
+                        ? ""
+                        : "bg-green-600 hover:bg-green-700 text-white"
+                    }
+                  >
+                    {toggleAptoMutation.isPending
+                      ? "Salvando..."
+                      : driver.isApto === "true"
+                        ? "Marcar Inapto"
+                        : "Marcar Apto"}
+                  </Button>
+                </div>
               </div>
 
               <div className="border-t pt-3">

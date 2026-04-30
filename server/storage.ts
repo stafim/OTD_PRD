@@ -1,5 +1,6 @@
 import {
   drivers, type Driver, type InsertDriver,
+  driverDeletionRequests, type DriverDeletionRequest, type InsertDriverDeletionRequest,
   manufacturers, type Manufacturer, type InsertManufacturer,
   yards, type Yard, type InsertYard,
   clients, type Client, type InsertClient,
@@ -34,6 +35,13 @@ export interface IStorage {
   createDriver(driver: InsertDriver): Promise<Driver>;
   updateDriver(id: string, driver: Partial<InsertDriver>): Promise<Driver | undefined>;
   deleteDriver(id: string): Promise<void>;
+
+  // Driver deletion requests (LGPD)
+  getDriverDeletionRequests(): Promise<(DriverDeletionRequest & { driverName: string; driverCpf: string; driverPhone: string })[]>;
+  getDriverDeletionRequestsByDriver(driverId: string): Promise<DriverDeletionRequest[]>;
+  createDriverDeletionRequest(req: InsertDriverDeletionRequest): Promise<DriverDeletionRequest>;
+  updateDriverDeletionRequest(id: string, data: Partial<DriverDeletionRequest>): Promise<DriverDeletionRequest | undefined>;
+  deleteDriverDeletionRequest(id: string): Promise<void>;
 
   // Manufacturers
   getManufacturers(): Promise<Manufacturer[]>;
@@ -207,6 +215,63 @@ export class DatabaseStorage implements IStorage {
 
   async deleteDriver(id: string): Promise<void> {
     await db.delete(drivers).where(eq(drivers.id, id));
+  }
+
+  // Driver deletion requests (LGPD)
+  async getDriverDeletionRequests() {
+    const rows = await db
+      .select({
+        id: driverDeletionRequests.id,
+        driverId: driverDeletionRequests.driverId,
+        channel: driverDeletionRequests.channel,
+        notes: driverDeletionRequests.notes,
+        status: driverDeletionRequests.status,
+        completionNotes: driverDeletionRequests.completionNotes,
+        completedAt: driverDeletionRequests.completedAt,
+        completedByUserId: driverDeletionRequests.completedByUserId,
+        completedByUserName: driverDeletionRequests.completedByUserName,
+        requestedByUserId: driverDeletionRequests.requestedByUserId,
+        requestedByUserName: driverDeletionRequests.requestedByUserName,
+        createdAt: driverDeletionRequests.createdAt,
+        driverName: drivers.name,
+        driverCpf: drivers.cpf,
+        driverPhone: drivers.phone,
+      })
+      .from(driverDeletionRequests)
+      .leftJoin(drivers, eq(drivers.id, driverDeletionRequests.driverId))
+      .orderBy(desc(driverDeletionRequests.createdAt));
+    return rows.map((r) => ({
+      ...r,
+      driverName: r.driverName ?? "",
+      driverCpf: r.driverCpf ?? "",
+      driverPhone: r.driverPhone ?? "",
+    }));
+  }
+
+  async updateDriverDeletionRequest(id: string, data: Partial<DriverDeletionRequest>): Promise<DriverDeletionRequest | undefined> {
+    const [updated] = await db
+      .update(driverDeletionRequests)
+      .set(data)
+      .where(eq(driverDeletionRequests.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getDriverDeletionRequestsByDriver(driverId: string): Promise<DriverDeletionRequest[]> {
+    return db
+      .select()
+      .from(driverDeletionRequests)
+      .where(eq(driverDeletionRequests.driverId, driverId))
+      .orderBy(desc(driverDeletionRequests.createdAt));
+  }
+
+  async createDriverDeletionRequest(req: InsertDriverDeletionRequest): Promise<DriverDeletionRequest> {
+    const [created] = await db.insert(driverDeletionRequests).values(req).returning();
+    return created;
+  }
+
+  async deleteDriverDeletionRequest(id: string): Promise<void> {
+    await db.delete(driverDeletionRequests).where(eq(driverDeletionRequests.id, id));
   }
 
   // Manufacturers

@@ -253,6 +253,9 @@ const CONTRACT_VARIABLES = [
     items: [
       { label: "Nome completo", value: "{{motorista.nome}}" },
       { label: "CPF", value: "{{motorista.cpf}}" },
+      { label: "RG", value: "{{motorista.rg}}" },
+      { label: "CNPJ", value: "{{motorista.cnpj}}" },
+      { label: "Razão Social", value: "{{motorista.razaoSocial}}" },
       { label: "E-mail", value: "{{motorista.email}}" },
       { label: "Telefone", value: "{{motorista.telefone}}" },
       { label: "Data de nascimento", value: "{{motorista.dataNascimento}}" },

@@ -74,6 +74,9 @@ function isValidCPF(value: string): boolean {
 const driverFormSchema = z.object({
   name: z.string().min(2, "Nome é obrigatório"),
   cpf: z.string().min(11, "CPF inválido").max(14).refine(isValidCPF, { message: "CPF inválido" }),
+  rg: z.string().optional().or(z.literal("")),
+  cnpj: z.string().optional().or(z.literal("")),
+  companyName: z.string().optional().or(z.literal("")),
   phone: z.string().min(10, "Telefone é obrigatório"),
   email: z.string().email("Email inválido").optional().or(z.literal("")),
   birthDate: z.string().min(1, "Data de nascimento é obrigatória"),
@@ -131,6 +134,9 @@ export function DriverFormDialog({ open, onOpenChange, driverId }: DriverFormDia
     defaultValues: {
       name: "",
       cpf: "",
+      rg: "",
+      cnpj: "",
+      companyName: "",
       phone: "",
       email: "",
       birthDate: "",
@@ -168,6 +174,9 @@ export function DriverFormDialog({ open, onOpenChange, driverId }: DriverFormDia
       form.reset({
         name: driver.name || "",
         cpf: driver.cpf || "",
+        rg: driver.rg || "",
+        cnpj: driver.cnpj || "",
+        companyName: driver.companyName || "",
         phone: driver.phone || "",
         email: driver.email || "",
         birthDate: driver.birthDate || "",
@@ -195,6 +204,9 @@ export function DriverFormDialog({ open, onOpenChange, driverId }: DriverFormDia
       form.reset({
         name: "",
         cpf: "",
+        rg: "",
+        cnpj: "",
+        companyName: "",
         phone: "",
         email: "",
         birthDate: "",
@@ -405,6 +417,54 @@ export function DriverFormDialog({ open, onOpenChange, driverId }: DriverFormDia
                             </FormLabel>
                             <FormControl>
                               <Input {...field} placeholder="000.000.000-00" data-testid="input-driver-cpf" />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="rg"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="flex items-center gap-1.5">
+                              <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
+                              RG
+                            </FormLabel>
+                            <FormControl>
+                              <Input {...field} value={field.value ?? ""} placeholder="00.000.000-0" data-testid="input-driver-rg" />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="cnpj"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="flex items-center gap-1.5">
+                              <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
+                              CNPJ
+                            </FormLabel>
+                            <FormControl>
+                              <Input {...field} value={field.value ?? ""} placeholder="00.000.000/0000-00" data-testid="input-driver-cnpj" />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="companyName"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="flex items-center gap-1.5">
+                              <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
+                              Razão Social
+                            </FormLabel>
+                            <FormControl>
+                              <Input {...field} value={field.value ?? ""} placeholder="Razão Social da empresa" data-testid="input-driver-company-name" />
                             </FormControl>
                             <FormMessage />
                           </FormItem>

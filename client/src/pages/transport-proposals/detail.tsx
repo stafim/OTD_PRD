@@ -173,6 +173,7 @@ export default function TransportProposalDetailPage() {
 
   const availableDrivers = allDrivers.filter(d =>
     d.isActive !== "false" &&
+    d.isApto === "true" &&
     d.driverType === "transporte" &&
     !proposal?.driverResponses.some(r => r.driverId === d.id)
   );

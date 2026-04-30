@@ -195,6 +195,142 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
       },
       {
         method: "GET",
+        path: "/api/external/driver/my-transports/in-progress",
+        description: "Retorna apenas os transportes do motorista autenticado que estão em andamento — ou seja, com check-in já realizado (checkinDateTime preenchido) e check-out ainda pendente (checkoutDateTime nulo). Útil para o app mobile listar transportes prontos para finalização. O motorista é identificado pelo token JWT. Resultado ordenado pelo check-in mais recente primeiro.",
+        headers: [
+          { name: "Authorization", value: "Bearer <access_token>", description: "Token de acesso obtido no login do motorista" },
+        ],
+        body: [],
+        example: {
+          "nota": "GET /api/external/driver/my-transports/in-progress",
+          "autenticacao": "Bearer token obtido via /api/external/auth/token"
+        },
+        response: [
+          {
+            id: "ed326ac6-723c-4804-adee-6f9cb814d9a6",
+            requestNumber: "OTD00004",
+            vehicleChassi: "9BWZZZ377VT004251",
+            status: "aguardando_saida",
+            checkinDateTime: "2026-04-25T14:30:00.000Z",
+            checkoutDateTime: null,
+            checkinFrontalPhoto: "/uploads/abc123.jpg",
+            checkinInteriorPhotos: ["/uploads/int1.jpg"],
+          }
+        ]
+      },
+      {
+        method: "GET",
+        path: "/api/external/driver/expense-settlements/pending",
+        description: "Lista todas as prestações de contas do motorista autenticado que estão **abertas** — ou seja, com status `pendente` (recém-criada após check-in, motorista lançando despesas) ou `enviado` (Aguardando Análise pelo financeiro). Útil para o app mobile mostrar ao motorista as prestações que ainda exigem ação. Retorna array com dados enriquecidos: número do transporte, origem/destino, totais, adiantamento e lista completa de itens (despesas) já lançados. Ordenado pela data de criação (mais recente primeiro).",
+        headers: [
+          { name: "Authorization", value: "Bearer <access_token>", description: "Token de acesso obtido no login do motorista" },
+        ],
+        body: [],
+        example: {
+          "nota": "GET /api/external/driver/expense-settlements/pending",
+          "autenticacao": "Bearer token obtido via /api/external/auth/token"
+        },
+        response: [
+          {
+            id: "1dc55598-f223-4797-83b1-7e74e08ad4e3",
+            transportId: "9e9afa45-1f4c-4ed4-b797-d638f12906d5",
+            requestNumber: "OTD00041",
+            status: "pendente",
+            statusLabel: "Pendente",
+            advanceAmount: "1199.13",
+            totalExpenses: null,
+            balanceAmount: null,
+            routeDistance: "856.36 km",
+            estimatedTolls: "95.00",
+            estimatedFuel: "1391.59",
+            submittedAt: null,
+            createdAt: "2026-04-25T20:38:29.024Z",
+            origin: { name: "OTD Matriz", city: "São José dos Pinhais", state: "PR" },
+            destination: { name: "Gavea Volvo", city: "Brazil", state: "" },
+            itemsCount: 1,
+            items: [
+              {
+                id: "7963f57b-1ce8-4d5a-95ac-3c404de66351",
+                type: "hospedagem",
+                description: "teste",
+                country: null,
+                currency: "CLP",
+                amount: "0",
+                photoUrl: "/uploads/f66da4fb-a559-4362-8cf1-e8005c04c265.PNG",
+                photoStatus: "ok",
+                itemStatus: "aprovado",
+                approvedAmount: "150000",
+                createdAt: "2026-04-25T20:42:41.705Z"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        method: "POST",
+        path: "/api/external/driver/expense-settlements/:settlementId/items",
+        description: "Adiciona uma despesa (item) à prestação de contas do motorista. O motorista é identificado pelo token JWT e só pode adicionar despesas em prestações vinculadas a ele. Aceita upload de imagem (multipart/form-data) com a foto do comprovante. O `settlementId` pode ser obtido em `GET /api/external/driver/my-transports/in-progress` (campo `expenses.settlementId`). A moeda é definida automaticamente a partir do país (BR→BRL, AR→ARS, CL→CLP, PE→PEN, UY→UYU), mas pode ser sobrescrita.",
+        headers: [
+          { name: "Authorization", value: "Bearer <access_token>", description: "Token de acesso do motorista" },
+          { name: "Content-Type", value: "multipart/form-data", description: "Obrigatório para upload de imagem" },
+        ],
+        body: [
+          { name: "country", type: "string", required: true, description: "País de origem da despesa (BR, AR, CL, PE, UY)" },
+          { name: "type", type: "string", required: true, description: "Tipo de despesa: combustivel, pedagio, hospedagem, alimentacao, passagem, outros" },
+          { name: "description", type: "string", required: false, description: "Observação (até 200 caracteres)" },
+          { name: "amount", type: "string", required: false, description: "Valor da despesa na moeda do país (default \"0\" — pode ser editado depois)" },
+          { name: "currency", type: "string", required: false, description: "Moeda (BRL, ARS, CLP, PEN, UYU). Se omitida, é deduzida do país." },
+          { name: "photoFile", type: "file", required: true, description: "Foto do comprovante (JPEG, PNG, WebP, HEIC, PDF — até 10MB)" },
+        ],
+        example: {
+          "nota": "Use multipart/form-data. Exemplo de campos enviados:",
+          "country": "BR",
+          "type": "combustivel",
+          "description": "Abastecimento posto Shell BR-376",
+          "amount": "215.30",
+          "photoFile": "(arquivo binário .jpg/.png)"
+        },
+        response: {
+          id: "item-uuid-1",
+          settlementId: "9f1a2b3c-4d5e-6f7a-8b9c-0d1e2f3a4b5c",
+          type: "combustivel",
+          country: "BR",
+          currency: "BRL",
+          amount: "215.30",
+          description: "Abastecimento posto Shell BR-376",
+          photoUrl: "/uploads/abc123.jpg",
+          photoStatus: "ok",
+          itemStatus: "pendente",
+          createdAt: "2026-04-25T15:10:00.000Z"
+        }
+      },
+      {
+        method: "POST",
+        path: "/api/external/driver/expense-settlements/:settlementId/finalize",
+        description: "Finaliza o envio da prestação de contas pelo motorista. Marca o campo `driverFinishedSubmissionAt` com o momento atual, muda o status de `pendente` (ou `devolvido`) para `enviado` (Aguardando Análise), e calcula automaticamente `totalExpenses` e `balanceAmount` somando todos os itens lançados. Após finalizar, o motorista não consegue mais adicionar/editar despesas — só voltará a poder se o financeiro devolver a prestação. Requer pelo menos 1 despesa lançada e que a prestação pertença ao motorista autenticado.",
+        headers: [
+          { name: "Authorization", value: "Bearer <access_token>", description: "Token de acesso do motorista" },
+        ],
+        body: [],
+        example: {
+          "nota": "POST /api/external/driver/expense-settlements/9f1a2b3c-4d5e-6f7a-8b9c-0d1e2f3a4b5c/finalize",
+          "autenticacao": "Bearer token obtido via /api/external/auth/token"
+        },
+        response: {
+          id: "9f1a2b3c-4d5e-6f7a-8b9c-0d1e2f3a4b5c",
+          status: "enviado",
+          statusLabel: "Aguardando Análise",
+          driverFinishedSubmissionAt: "2026-04-27T18:30:00.000Z",
+          submittedAt: "2026-04-27T18:30:00.000Z",
+          totalExpenses: "1850.30",
+          advanceAmount: "1199.13",
+          balanceAmount: "651.17",
+          itemsCount: 5,
+          message: "Envio finalizado com sucesso. A prestação está aguardando análise do financeiro."
+        }
+      },
+      {
+        method: "GET",
         path: "/api/external/driver/my-transports",
         description: "Retorna todos os transportes do motorista logado no app. O motorista é identificado automaticamente pelo token JWT (via e-mail do usuário autenticado) — sem necessidade de informar o ID na URL. A resposta inclui dados enriquecidos: cliente, pátio de origem, local de entrega, dados do motorista e tarifa de viagem. Retorna array vazio se não houver transportes. Use o access_token obtido em /api/external/auth/token.",
         headers: [
@@ -365,6 +501,7 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
           { field: "fuelLevelPhotoFile", type: "file", required: false, description: "Foto do nível de combustível" },
           { field: "selfiePhotoFile", type: "file", required: false, description: "Selfie do motorista com o veículo" },
           { field: "damagePhotoFiles", type: "file[]", required: false, description: "Fotos de avarias (até 10 arquivos)" },
+          { field: "interiorPhotoFiles", type: "file[]", required: false, description: "Fotos do interior do veículo (até 10 arquivos)" },
         ],
         example: {
           "url_exemplo": "POST /api/external/transports/{id}/checkin",
@@ -375,7 +512,8 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
           },
           "campos_arquivo": {
             frontalPhotoFile: "<foto_frontal.jpg>",
-            selfiePhotoFile: "<selfie.jpg>"
+            selfiePhotoFile: "<selfie.jpg>",
+            interiorPhotoFiles: ["<interior_1.jpg>", "<interior_2.jpg>"]
           }
         },
         response: {
@@ -386,6 +524,7 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
             checkinDateTime: "2026-04-07T14:30:00.000Z",
             checkinFrontalPhoto: "/uploads/abc123.jpg",
             checkinSelfiePhoto: "/uploads/def456.jpg",
+            checkinInteriorPhotos: ["/uploads/int1.jpg", "/uploads/int2.jpg"],
             checkinNotes: "Veículo em bom estado"
           }
         }
@@ -410,6 +549,7 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
           { field: "fuelLevelPhotoFile", type: "file", required: false, description: "Foto do nível de combustível na entrega" },
           { field: "selfiePhotoFile", type: "file", required: false, description: "Selfie do motorista na entrega" },
           { field: "damagePhotoFiles", type: "file[]", required: false, description: "Fotos de avarias na entrega (até 10 arquivos)" },
+          { field: "interiorPhotoFiles", type: "file[]", required: false, description: "Fotos do interior do veículo na entrega (até 10 arquivos)" },
         ],
         example: {
           "url_exemplo": "POST /api/external/transports/{id}/checkout",
@@ -420,7 +560,8 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
           },
           "campos_arquivo": {
             frontalPhotoFile: "<foto_entrega.jpg>",
-            selfiePhotoFile: "<selfie_entrega.jpg>"
+            selfiePhotoFile: "<selfie_entrega.jpg>",
+            interiorPhotoFiles: ["<interior_1.jpg>", "<interior_2.jpg>"]
           }
         },
         response: {
@@ -431,6 +572,7 @@ const endpoints: { category: string; items: EndpointDoc[] }[] = [
             checkoutDateTime: "2026-04-08T16:45:00.000Z",
             checkoutFrontalPhoto: "/uploads/ghi789.jpg",
             checkoutSelfiePhoto: "/uploads/jkl012.jpg",
+            checkoutInteriorPhotos: ["/uploads/int1.jpg", "/uploads/int2.jpg"],
             checkoutNotes: "Entrega realizada ao responsável João"
           }
         }

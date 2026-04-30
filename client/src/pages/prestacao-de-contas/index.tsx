@@ -43,6 +43,7 @@ import {
   Loader2,
   Trash2,
   Hotel,
+  Ticket,
   ThumbsUp,
   ThumbsDown,
   Check,
@@ -94,6 +95,7 @@ const expenseTypeLabels: Record<string, { label: string; icon: any }> = {
   pedagio: { label: "Pedágio", icon: Receipt },
   hospedagem: { label: "Hotel", icon: Hotel },
   alimentacao: { label: "Alimentação", icon: Utensils },
+  passagem: { label: "Passagem", icon: Ticket },
   outros: { label: "Outros", icon: Receipt },
 };
 
@@ -133,6 +135,18 @@ export default function FinanceiroPage() {
     CLP: { label: "Peso Chileno", country: "Chile", symbol: "$" },
     PEN: { label: "Sol Peruano", country: "Peru", symbol: "S/" },
     UYU: { label: "Peso Uruguayo", country: "Uruguay", symbol: "$U" },
+  };
+
+  const countryConfig: Record<string, { label: string; flag: string }> = {
+    BR: { label: "Brasil", flag: "🇧🇷" },
+    AR: { label: "Argentina", flag: "🇦🇷" },
+    CL: { label: "Chile", flag: "🇨🇱" },
+    PE: { label: "Peru", flag: "🇵🇪" },
+    UY: { label: "Uruguai", flag: "🇺🇾" },
+  };
+
+  const currencyToCountry: Record<string, string> = {
+    BRL: "BR", ARS: "AR", CLP: "CL", PEN: "PE", UYU: "UY",
   };
   
   const [newSettlement, setNewSettlement] = useState<{
@@ -349,9 +363,9 @@ export default function FinanceiroPage() {
 
       const typeLabels: Record<string, string> = {
         combustivel: "Combustível", pedagio: "Pedágio", hospedagem: "Hotel",
-        alimentacao: "Alimentação", outros: "Outros",
+        alimentacao: "Alimentação", passagem: "Passagem", outros: "Outros",
       };
-      const types = ["combustivel", "pedagio", "hospedagem", "alimentacao", "outros"];
+      const types = ["combustivel", "pedagio", "hospedagem", "alimentacao", "passagem", "outros"];
       let rowIndex = 0;
       for (const type of types) {
         const typeItems = items.filter(i => i.type === type);
@@ -913,7 +927,7 @@ export default function FinanceiroPage() {
     });
   };
 
-  const pendingSettlements = settlements?.filter(s => s.status === "enviado") || [];
+  const pendingSettlements = settlements?.filter(s => s.status !== "aprovado" && s.status !== "assinado") || [];
   const allSettlements = settlements || [];
 
   const filteredSettlements = (activeTab === "pending" ? pendingSettlements : allSettlements).filter(s => {
@@ -1344,7 +1358,7 @@ export default function FinanceiroPage() {
                         const fuel  = allItems.filter(i => i.type === "combustivel").reduce((s, i) => s + getEffective(i), 0);
                         const hotel = allItems.filter(i => i.type === "hospedagem").reduce((s, i) => s + getEffective(i), 0);
                         const food  = allItems.filter(i => i.type === "alimentacao").reduce((s, i) => s + getEffective(i), 0);
-                        const others= allItems.filter(i => !["pedagio","combustivel","hospedagem","alimentacao"].includes(i.type || "")).reduce((s, i) => s + getEffective(i), 0);
+                        const others= allItems.filter(i => !["pedagio","combustivel","hospedagem","alimentacao","passagem"].includes(i.type || "")).reduce((s, i) => s + getEffective(i), 0);
                         const total = toll + fuel + hotel + food + others;
                         return (
                           <>
@@ -1870,6 +1884,24 @@ export default function FinanceiroPage() {
                                 </Button>
                               </div>
 
+                              {(() => {
+                                const countryCode = (item as any).country
+                                  || currencyToCountry[item.currency || "BRL"]
+                                  || "BR";
+                                const countryInfo = countryConfig[countryCode] || { label: countryCode, flag: "🌍" };
+                                return (
+                                  <div className="flex items-center gap-1.5 mb-1.5" data-testid={`text-country-${item.id}`}>
+                                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-5 gap-1 font-normal">
+                                      <span className="text-sm leading-none">{countryInfo.flag}</span>
+                                      <span>{countryInfo.label}</span>
+                                    </Badge>
+                                    <span className="text-[10px] text-muted-foreground">
+                                      {item.currency || "BRL"}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
+
                               {item.description && (
                                 <p className="text-xs text-muted-foreground mb-2 line-clamp-1">
                                   {item.description}
@@ -1979,7 +2011,7 @@ export default function FinanceiroPage() {
           )}
           
           <DialogFooter className="gap-2">
-            {selectedSettlement?.status === "enviado" && (
+            {selectedSettlement && selectedSettlement.status !== "aprovado" && selectedSettlement.status !== "assinado" && (
               <>
                 <Button
                   variant="destructive"

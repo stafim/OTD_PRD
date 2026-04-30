@@ -18,6 +18,9 @@ import type { App as FirebaseApp } from "firebase-admin/app";
 import multer from "multer";
 import {
   insertDriverSchema,
+  insertDriverDeletionRequestSchema,
+  insertSystemVersionSchema,
+  systemVersions,
   insertManufacturerSchema,
   insertYardSchema,
   insertClientSchema,
@@ -79,7 +82,7 @@ import {
   type FeatureKey,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, ne, desc, or, sql as drizzleSql, inArray, isNotNull } from "drizzle-orm";
+import { eq, and, ne, desc, or, sql as drizzleSql, inArray, isNotNull, isNull } from "drizzle-orm";
 import OpenAI from "openai";
 import { users } from "@shared/models/auth";
 
@@ -1837,6 +1840,30 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/drivers/:id/apto", isAuthenticatedJWT, async (req, res) => {
+    try {
+      const driverId = req.params.id;
+      const { isApto } = req.body as { isApto?: boolean | string };
+
+      if (isApto === undefined || isApto === null) {
+        return res.status(400).json({ message: "Campo isApto é obrigatório" });
+      }
+
+      const isAptoStr = (isApto === true || isApto === "true") ? "true" : "false";
+
+      const driver = await storage.getDriver(driverId);
+      if (!driver) {
+        return res.status(404).json({ message: "Motorista não encontrado" });
+      }
+
+      const updated = await storage.updateDriver(driverId, { isApto: isAptoStr } as any);
+      res.json(updated ?? driver);
+    } catch (error: any) {
+      console.error("Error updating driver apto flag:", error);
+      res.status(500).json({ message: error.message || "Erro ao atualizar aptidão do motorista" });
+    }
+  });
+
   app.get("/api/drivers/:id/user-account", isAuthenticatedJWT, async (req, res) => {
     try {
       const driver = await storage.getDriver(req.params.id);
@@ -1937,6 +1964,212 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error deleting driver:", error);
       res.status(500).json({ message: "Failed to delete driver" });
+    }
+  });
+
+  // Driver deletion requests (LGPD)
+  app.get("/api/driver-deletion-requests", isAuthenticatedJWT, async (_req, res) => {
+    try {
+      const data = await storage.getDriverDeletionRequests();
+      res.json(data);
+    } catch (error) {
+      console.error("Error fetching deletion requests:", error);
+      res.status(500).json({ message: "Failed to fetch deletion requests" });
+    }
+  });
+
+  app.get("/api/drivers/:id/deletion-requests", isAuthenticatedJWT, async (req, res) => {
+    try {
+      const data = await storage.getDriverDeletionRequestsByDriver(req.params.id);
+      res.json(data);
+    } catch (error) {
+      console.error("Error fetching driver deletion requests:", error);
+      res.status(500).json({ message: "Failed to fetch driver deletion requests" });
+    }
+  });
+
+  app.post("/api/driver-deletion-requests", isAuthenticatedJWT, async (req: any, res) => {
+    try {
+      const parsed = insertDriverDeletionRequestSchema.parse({
+        ...req.body,
+        requestedByUserId: req.user?.id || null,
+        requestedByUserName: req.user?.firstName || req.user?.username || null,
+      });
+      const driver = await storage.getDriver(parsed.driverId);
+      if (!driver) return res.status(404).json({ message: "Motorista não encontrado" });
+      const created = await storage.createDriverDeletionRequest(parsed);
+      res.status(201).json(created);
+    } catch (error: any) {
+      if (error?.name === "ZodError") {
+        return res.status(400).json({ message: "Dados inválidos", errors: error.errors });
+      }
+      console.error("Error creating deletion request:", error);
+      res.status(500).json({ message: "Failed to create deletion request" });
+    }
+  });
+
+  // External endpoint: motorista logado solicita exclusão dos próprios dados (LGPD)
+  app.post("/api/external/driver/request-deletion", isAuthenticatedJWT, async (req: any, res) => {
+    try {
+      const user = req.user;
+      const driverEmail = user?.email as string | undefined;
+      if (!driverEmail) {
+        return res.status(404).json({ message: "Usuário sem e-mail vinculado — não é possível identificar o motorista" });
+      }
+      const [driver] = await db
+        .select()
+        .from(drivers)
+        .where(eq(drivers.email, driverEmail))
+        .limit(1);
+      if (!driver) {
+        return res.status(404).json({ message: "Motorista não encontrado para este usuário" });
+      }
+      const notes = typeof req.body?.notes === "string" ? req.body.notes : undefined;
+      await storage.createDriverDeletionRequest({
+        driverId: driver.id,
+        channel: "app",
+        notes: notes,
+        status: "em_aberto",
+        completionNotes: null,
+        completedAt: null,
+        completedByUserId: null,
+        completedByUserName: null,
+        requestedByUserId: user?.id || null,
+        requestedByUserName: driver.name || user?.firstName || user?.username || null,
+      } as any);
+      res.json({
+        message:
+          "Solicitação recebida com sucesso.\n\n" +
+          "O seu pedido de exclusão de conta e remoção de dados já está em andamento. " +
+          "Para cumprir nossos protocolos de segurança e privacidade, garantindo a exclusão total e segura das suas informações, " +
+          "o processo será concluído em um prazo de 2 a 5 dias.\n\n" +
+          "Agradecemos a confiança e o tempo em que esteve conosco.",
+      });
+    } catch (error) {
+      console.error("Error creating external deletion request:", error);
+      res.status(500).json({ message: "Erro ao registrar solicitação de exclusão" });
+    }
+  });
+
+  app.patch("/api/driver-deletion-requests/:id", isAuthenticatedJWT, async (req: any, res) => {
+    try {
+      const { status, completionNotes } = req.body as { status?: string; completionNotes?: string };
+      if (status && !["em_aberto", "concluido"].includes(status)) {
+        return res.status(400).json({ message: "Status inválido" });
+      }
+      const update: any = {};
+      if (status) {
+        update.status = status;
+        if (status === "concluido") {
+          update.completedAt = new Date();
+          update.completedByUserId = req.user?.id || null;
+          update.completedByUserName = req.user?.firstName || req.user?.username || null;
+          update.completionNotes = completionNotes ?? null;
+        } else {
+          update.completedAt = null;
+          update.completedByUserId = null;
+          update.completedByUserName = null;
+          update.completionNotes = null;
+        }
+      } else if (completionNotes !== undefined) {
+        update.completionNotes = completionNotes;
+      }
+      const updated = await storage.updateDriverDeletionRequest(req.params.id, update);
+      if (!updated) return res.status(404).json({ message: "Solicitação não encontrada" });
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating deletion request:", error);
+      res.status(500).json({ message: "Failed to update deletion request" });
+    }
+  });
+
+  app.delete("/api/driver-deletion-requests/:id", isAuthenticatedJWT, async (req, res) => {
+    try {
+      await storage.deleteDriverDeletionRequest(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting deletion request:", error);
+      res.status(500).json({ message: "Failed to delete deletion request" });
+    }
+  });
+
+  // ============== CONTROLE DE VERSÃO (SYSTEM VERSIONS) ==============
+  app.get("/api/system-versions", isAuthenticatedJWT, async (_req, res) => {
+    try {
+      const rows = await db
+        .select()
+        .from(systemVersions)
+        .orderBy(desc(systemVersions.deployDate));
+      res.json(rows);
+    } catch (error) {
+      console.error("Error listing system versions:", error);
+      res.status(500).json({ message: "Erro ao listar versões" });
+    }
+  });
+
+  app.post("/api/system-versions", isAuthenticatedJWT, async (req, res) => {
+    try {
+      const parsed = insertSystemVersionSchema.parse(req.body);
+      const [created] = await db.insert(systemVersions).values(parsed).returning();
+      res.status(201).json(created);
+    } catch (error: any) {
+      if (error?.name === "ZodError") {
+        return res.status(400).json({ message: "Dados inválidos", errors: error.errors });
+      }
+      console.error("Error creating system version:", error);
+      res.status(500).json({ message: "Erro ao criar versão" });
+    }
+  });
+
+  app.patch("/api/system-versions/:id", isAuthenticatedJWT, async (req, res) => {
+    try {
+      const parsed = insertSystemVersionSchema.partial().parse(req.body);
+      const [updated] = await db
+        .update(systemVersions)
+        .set(parsed)
+        .where(eq(systemVersions.id, req.params.id))
+        .returning();
+      if (!updated) return res.status(404).json({ message: "Versão não encontrada" });
+      res.json(updated);
+    } catch (error: any) {
+      if (error?.name === "ZodError") {
+        return res.status(400).json({ message: "Dados inválidos", errors: error.errors });
+      }
+      console.error("Error updating system version:", error);
+      res.status(500).json({ message: "Erro ao atualizar versão" });
+    }
+  });
+
+  app.delete("/api/system-versions/:id", isAuthenticatedJWT, async (req, res) => {
+    try {
+      await db.delete(systemVersions).where(eq(systemVersions.id, req.params.id));
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting system version:", error);
+      res.status(500).json({ message: "Erro ao excluir versão" });
+    }
+  });
+
+  // Endpoint público — última versão do APP (sem autenticação)
+  app.get("/api/external/app-version/latest", async (_req, res) => {
+    try {
+      const [latest] = await db
+        .select()
+        .from(systemVersions)
+        .where(eq(systemVersions.type, "app"))
+        .orderBy(desc(systemVersions.deployDate))
+        .limit(1);
+      if (!latest) {
+        return res.status(404).json({ message: "Nenhuma versão de app cadastrada" });
+      }
+      res.json({
+        version: latest.version,
+        description: latest.description,
+        deployDate: latest.deployDate,
+      });
+    } catch (error) {
+      console.error("Error fetching latest app version:", error);
+      res.status(500).json({ message: "Erro ao buscar versão do app" });
     }
   });
 
@@ -2432,7 +2665,11 @@ export async function registerRoutes(
 
   app.post("/api/vehicles", isAuthenticatedJWT, async (req, res) => {
     try {
-      const data = insertVehicleSchema.parse(req.body);
+      const rawBody = { ...req.body };
+      if (rawBody.clientId === "") rawBody.clientId = null;
+      if (rawBody.yardId === "") rawBody.yardId = null;
+      if (rawBody.manufacturerId === "") rawBody.manufacturerId = null;
+      const data = insertVehicleSchema.parse(rawBody);
       if (data.chassi) data.chassi = data.chassi.toUpperCase();
       const existing = await storage.getVehicle(data.chassi);
       if (existing) {
@@ -3500,7 +3737,43 @@ export async function registerRoutes(
       await storage.updateVehicle(existingTransport.vehicleChassi, {
         status: "despachado",
       });
-      
+
+      // Auto-criar prestação de contas se ainda não existir (mesmo sem motorista atribuído)
+      try {
+        const [existingSettlement] = await db
+          .select()
+          .from(expenseSettlements)
+          .where(eq(expenseSettlements.transportId, req.params.id))
+          .limit(1);
+
+        if (!existingSettlement) {
+          let advanceAmount: string | null = null;
+          const [proposalItem] = await db
+            .select()
+            .from(transportProposalItems)
+            .where(eq(transportProposalItems.transportId, req.params.id));
+          if (proposalItem) {
+            const [proposal] = await db
+              .select()
+              .from(transportProposals)
+              .where(eq(transportProposals.id, proposalItem.proposalId));
+            if (proposal?.advanceAmount) advanceAmount = String(proposal.advanceAmount);
+          }
+
+          await storage.createExpenseSettlement({
+            transportId: req.params.id,
+            driverId: existingTransport.driverId ?? null,
+            status: "pendente",
+            advanceAmount,
+            routeDistance: existingTransport.routeDistanceKm ? `${existingTransport.routeDistanceKm} km` : null,
+            estimatedTolls: existingTransport.estimatedTolls || null,
+            estimatedFuel: existingTransport.estimatedFuel || null,
+          } as any);
+        }
+      } catch (settlementErr) {
+        console.error("Error auto-creating expense settlement on internal check-in:", settlementErr);
+      }
+
       res.json(transport);
     } catch (error: any) {
       console.error("Error performing transport check-in:", error);
@@ -7088,6 +7361,442 @@ export async function registerRoutes(
     }
   });
 
+  // ============== TRANSPORTE EM ANDAMENTO (CHECK-IN FEITO, SEM CHECK-OUT) ==============
+
+  app.get("/api/external/driver/my-transports/in-progress", isAuthenticatedJWT, async (req: AuthenticatedRequest, res) => {
+    try {
+      const user = req.user!;
+      const driverEmail = (user as any).email as string | null;
+
+      if (!driverEmail) {
+        return res.status(404).json({ message: "Usuário sem e-mail vinculado — não é possível identificar o motorista" });
+      }
+
+      const [driver] = await db
+        .select()
+        .from(drivers)
+        .where(eq(drivers.email, driverEmail))
+        .limit(1);
+
+      if (!driver) {
+        return res.status(404).json({ message: "Motorista não encontrado para este usuário" });
+      }
+
+      const [row] = await db
+        .select({
+          id: transports.id,
+          requestNumber: transports.requestNumber,
+          status: transports.status,
+          checkinDateTime: transports.checkinDateTime,
+          originName: yards.name,
+          originCity: yards.city,
+          originState: yards.state,
+          destinationName: deliveryLocations.name,
+          destinationCity: deliveryLocations.city,
+          destinationState: deliveryLocations.state,
+        })
+        .from(transports)
+        .leftJoin(yards, eq(transports.originYardId, yards.id))
+        .leftJoin(deliveryLocations, eq(transports.deliveryLocationId, deliveryLocations.id))
+        .where(
+          and(
+            eq(transports.driverId, driver.id),
+            isNotNull(transports.checkinDateTime),
+            isNull(transports.checkoutDateTime),
+          ),
+        )
+        .orderBy(desc(transports.checkinDateTime))
+        .limit(1);
+
+      if (!row) {
+        return res.json(null);
+      }
+
+      const [settlement] = await db
+        .select()
+        .from(expenseSettlements)
+        .where(eq(expenseSettlements.transportId, row.id))
+        .limit(1);
+
+      let expensesPayload: any = null;
+      if (settlement) {
+        const items = await db
+          .select()
+          .from(expenseSettlementItems)
+          .where(eq(expenseSettlementItems.settlementId, settlement.id))
+          .orderBy(desc(expenseSettlementItems.createdAt));
+
+        const totalAmount = items.reduce(
+          (sum, it) => sum + parseFloat(it.amount || "0"),
+          0,
+        );
+
+        expensesPayload = {
+          settlementId: settlement.id,
+          status: settlement.status,
+          advanceAmount: settlement.advanceAmount,
+          totalExpenses: settlement.totalExpenses ?? totalAmount.toFixed(2),
+          balanceAmount: settlement.balanceAmount,
+          items: items.map((it) => ({
+            id: it.id,
+            type: it.type,
+            description: it.description,
+            currency: it.currency,
+            amount: it.amount,
+            photoUrl: it.photoUrl,
+            photoStatus: it.photoStatus,
+            photoRejectionReason: it.photoRejectionReason,
+            itemStatus: it.itemStatus,
+            approvedAmount: it.approvedAmount,
+            createdAt: it.createdAt,
+          })),
+        };
+      }
+
+      res.json({
+        id: row.id,
+        requestNumber: row.requestNumber,
+        origin: row.originName
+          ? {
+              name: row.originName,
+              city: row.originCity,
+              state: row.originState,
+            }
+          : null,
+        destination: row.destinationName
+          ? {
+              name: row.destinationName,
+              city: row.destinationCity,
+              state: row.destinationState,
+            }
+          : null,
+        status: row.status,
+        checkinDateTime: row.checkinDateTime,
+        expenses: expensesPayload,
+      });
+    } catch (error) {
+      console.error("Error fetching driver in-progress transport:", error);
+      res.status(500).json({ message: "Erro ao buscar transporte em andamento do motorista" });
+    }
+  });
+
+  // ============== LISTAR PRESTAÇÕES DE CONTAS PENDENTES DO MOTORISTA (APP MOBILE) ==============
+
+  app.get(
+    "/api/external/driver/expense-settlements/pending",
+    isAuthenticatedJWT,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const user = req.user!;
+        const driverEmail = (user as any).email as string | null;
+        if (!driverEmail) {
+          return res.status(404).json({ message: "Usuário sem e-mail vinculado" });
+        }
+
+        const [driver] = await db.select().from(drivers).where(eq(drivers.email, driverEmail)).limit(1);
+        if (!driver) {
+          return res.status(404).json({ message: "Motorista não encontrado para este usuário" });
+        }
+
+        const rows = await db
+          .select({
+            id: expenseSettlements.id,
+            transportId: expenseSettlements.transportId,
+            status: expenseSettlements.status,
+            advanceAmount: expenseSettlements.advanceAmount,
+            totalExpenses: expenseSettlements.totalExpenses,
+            balanceAmount: expenseSettlements.balanceAmount,
+            routeDistance: expenseSettlements.routeDistance,
+            estimatedTolls: expenseSettlements.estimatedTolls,
+            estimatedFuel: expenseSettlements.estimatedFuel,
+            submittedAt: expenseSettlements.submittedAt,
+            driverFinishedSubmissionAt: expenseSettlements.driverFinishedSubmissionAt,
+            createdAt: expenseSettlements.createdAt,
+            requestNumber: transports.requestNumber,
+            originName: yards.name,
+            originCity: yards.city,
+            originState: yards.state,
+            destinationName: deliveryLocations.name,
+            destinationCity: deliveryLocations.city,
+            destinationState: deliveryLocations.state,
+          })
+          .from(expenseSettlements)
+          .leftJoin(transports, eq(expenseSettlements.transportId, transports.id))
+          .leftJoin(yards, eq(transports.originYardId, yards.id))
+          .leftJoin(deliveryLocations, eq(transports.deliveryLocationId, deliveryLocations.id))
+          .where(
+            and(
+              eq(expenseSettlements.driverId, driver.id),
+              inArray(expenseSettlements.status, ["pendente", "enviado"]),
+            ),
+          )
+          .orderBy(desc(expenseSettlements.createdAt));
+
+        const result = await Promise.all(
+          rows.map(async (row) => {
+            const items = await db
+              .select()
+              .from(expenseSettlementItems)
+              .where(eq(expenseSettlementItems.settlementId, row.id))
+              .orderBy(desc(expenseSettlementItems.createdAt));
+
+            return {
+              id: row.id,
+              transportId: row.transportId,
+              requestNumber: row.requestNumber,
+              status: row.status,
+              statusLabel: row.status === "enviado" ? "Aguardando Análise" : "Pendente",
+              advanceAmount: row.advanceAmount,
+              totalExpenses: row.totalExpenses,
+              balanceAmount: row.balanceAmount,
+              routeDistance: row.routeDistance,
+              estimatedTolls: row.estimatedTolls,
+              estimatedFuel: row.estimatedFuel,
+              submittedAt: row.submittedAt,
+              driverFinishedSubmissionAt: row.driverFinishedSubmissionAt,
+              createdAt: row.createdAt,
+              origin: row.originName
+                ? { name: row.originName, city: row.originCity, state: row.originState }
+                : null,
+              destination: row.destinationName
+                ? { name: row.destinationName, city: row.destinationCity, state: row.destinationState }
+                : null,
+              itemsCount: items.length,
+              items: items.map((it) => ({
+                id: it.id,
+                type: it.type,
+                description: it.description,
+                country: it.country,
+                currency: it.currency,
+                amount: it.amount,
+                photoUrl: it.photoUrl,
+                photoStatus: it.photoStatus,
+                itemStatus: it.itemStatus,
+                approvedAmount: it.approvedAmount,
+                createdAt: it.createdAt,
+              })),
+            };
+          }),
+        );
+
+        res.json(result);
+      } catch (error: any) {
+        console.error("Error fetching pending expense settlements for driver:", error);
+        res.status(500).json({ message: "Erro ao buscar prestações de contas pendentes" });
+      }
+    },
+  );
+
+  // ============== ADICIONAR DESPESA À PRESTAÇÃO DE CONTAS (APP MOBILE) ==============
+
+  app.post(
+    "/api/external/driver/expense-settlements/:settlementId/items",
+    isAuthenticatedJWT,
+    (req, res, next) => {
+      upload.single("photoFile")(req, res, (err: any) => {
+        if (err) {
+          console.error("Multer error on expense item upload:", err);
+          return res.status(400).json({ message: err.message || "Erro no upload da imagem" });
+        }
+        next();
+      });
+    },
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const user = req.user!;
+        const driverEmail = (user as any).email as string | null;
+        if (!driverEmail) {
+          return res.status(404).json({ message: "Usuário sem e-mail vinculado" });
+        }
+
+        const [driver] = await db.select().from(drivers).where(eq(drivers.email, driverEmail)).limit(1);
+        if (!driver) {
+          return res.status(404).json({ message: "Motorista não encontrado para este usuário" });
+        }
+
+        const settlementId = req.params.settlementId;
+        const { country, type, description, amount, currency } = req.body;
+
+        const allowedTypes = [
+          "combustivel",
+          "pedagio",
+          "hospedagem",
+          "alimentacao",
+          "passagem",
+          "outros",
+        ];
+        if (!type || !allowedTypes.includes(type)) {
+          return res.status(400).json({
+            message: `Tipo de despesa inválido. Use: ${allowedTypes.join(", ")}`,
+          });
+        }
+
+        const allowedCountries = ["BR", "AR", "CL", "PE", "UY"];
+        if (!country || !allowedCountries.includes(country)) {
+          return res.status(400).json({
+            message: `País de origem inválido. Use: ${allowedCountries.join(", ")}`,
+          });
+        }
+
+        if (description && String(description).length > 200) {
+          return res.status(400).json({
+            message: "Observação deve ter no máximo 200 caracteres",
+          });
+        }
+
+        const file = (req as any).file as Express.Multer.File | undefined;
+        if (!file) {
+          return res.status(400).json({ message: "Imagem do comprovante é obrigatória (campo: photoFile)" });
+        }
+
+        const [settlement] = await db
+          .select()
+          .from(expenseSettlements)
+          .where(eq(expenseSettlements.id, settlementId))
+          .limit(1);
+
+        if (!settlement) {
+          return res.status(404).json({ message: "Prestação de contas não encontrada" });
+        }
+
+        if (settlement.driverId !== driver.id) {
+          return res.status(403).json({
+            message: "Esta prestação de contas não pertence a este motorista",
+          });
+        }
+
+        const countryToCurrency: Record<string, string> = {
+          BR: "BRL",
+          AR: "ARS",
+          CL: "CLP",
+          PE: "PEN",
+          UY: "UYU",
+        };
+        const finalCurrency = currency || countryToCurrency[country] || "BRL";
+
+        const item = await storage.createExpenseSettlementItem({
+          settlementId,
+          type,
+          country,
+          currency: finalCurrency,
+          amount: amount ? String(amount) : "0",
+          description: description || null,
+          photoUrl: `/uploads/${file.filename}`,
+        } as any);
+
+        res.status(201).json(item);
+      } catch (error: any) {
+        console.error("Error adding expense item:", error);
+        res.status(500).json({ message: error.message || "Erro ao adicionar despesa" });
+      }
+    },
+  );
+
+  // ============== FINALIZAR ENVIO DA PRESTAÇÃO DE CONTAS (APP MOBILE) ==============
+
+  app.post(
+    "/api/external/driver/expense-settlements/:settlementId/finalize",
+    isAuthenticatedJWT,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const user = req.user!;
+        const driverEmail = (user as any).email as string | null;
+        if (!driverEmail) {
+          return res.status(404).json({ message: "Usuário sem e-mail vinculado" });
+        }
+
+        const [driver] = await db.select().from(drivers).where(eq(drivers.email, driverEmail)).limit(1);
+        if (!driver) {
+          return res.status(404).json({ message: "Motorista não encontrado para este usuário" });
+        }
+
+        const settlementId = req.params.settlementId;
+
+        const [settlement] = await db
+          .select()
+          .from(expenseSettlements)
+          .where(eq(expenseSettlements.id, settlementId))
+          .limit(1);
+
+        if (!settlement) {
+          return res.status(404).json({ message: "Prestação de contas não encontrada" });
+        }
+        if (settlement.driverId !== driver.id) {
+          return res.status(403).json({ message: "Esta prestação de contas não pertence ao motorista autenticado" });
+        }
+        if (settlement.driverFinishedSubmissionAt) {
+          return res.status(400).json({
+            message: "Envio já foi finalizado anteriormente",
+            driverFinishedSubmissionAt: settlement.driverFinishedSubmissionAt,
+          });
+        }
+        if (settlement.status !== "pendente" && settlement.status !== "devolvido") {
+          return res.status(400).json({
+            message: `Não é possível finalizar uma prestação com status "${settlement.status}". Status permitidos: pendente, devolvido.`,
+          });
+        }
+
+        const result = await db.transaction(async (tx) => {
+          const items = await tx
+            .select()
+            .from(expenseSettlementItems)
+            .where(eq(expenseSettlementItems.settlementId, settlementId));
+
+          if (items.length === 0) {
+            throw new Error("EMPTY_ITEMS");
+          }
+
+          const totalExpenses = items.reduce(
+            (sum, it) => sum + (parseFloat(it.amount || "0") || 0),
+            0,
+          );
+          const advance = parseFloat(settlement.advanceAmount || "0") || 0;
+          const balance = totalExpenses - advance;
+
+          const now = new Date();
+          const [updated] = await tx
+            .update(expenseSettlements)
+            .set({
+              status: "enviado",
+              driverFinishedSubmissionAt: now,
+              submittedAt: settlement.submittedAt ?? now,
+              totalExpenses: totalExpenses.toFixed(2),
+              balanceAmount: balance.toFixed(2),
+            })
+            .where(eq(expenseSettlements.id, settlementId))
+            .returning();
+
+          return { updated, itemsCount: items.length };
+        }).catch((err: any) => {
+          if (err?.message === "EMPTY_ITEMS") return null;
+          throw err;
+        });
+
+        if (!result) {
+          return res.status(400).json({
+            message: "Não é possível finalizar uma prestação sem despesas lançadas",
+          });
+        }
+
+        res.json({
+          id: result.updated.id,
+          status: result.updated.status,
+          statusLabel: "Aguardando Análise",
+          driverFinishedSubmissionAt: result.updated.driverFinishedSubmissionAt,
+          submittedAt: result.updated.submittedAt,
+          totalExpenses: result.updated.totalExpenses,
+          advanceAmount: result.updated.advanceAmount,
+          balanceAmount: result.updated.balanceAmount,
+          itemsCount: result.itemsCount,
+          message: "Envio finalizado com sucesso. A prestação está aguardando análise do financeiro.",
+        });
+      } catch (error: any) {
+        console.error("Error finalizing expense settlement:", error);
+        res.status(500).json({ message: error.message || "Erro ao finalizar envio da prestação de contas" });
+      }
+    },
+  );
+
   // ============== CHECK-IN NO TRANSPORTE (APP MOBILE) ==============
 
   app.post("/api/external/transports/:id/checkin", isAuthenticatedJWT, (req, res, next) => {
@@ -7100,6 +7809,7 @@ export async function registerRoutes(
       { name: "fuelLevelPhotoFile", maxCount: 1 },
       { name: "selfiePhotoFile", maxCount: 1 },
       { name: "damagePhotoFiles", maxCount: 10 },
+      { name: "interiorPhotoFiles", maxCount: 10 },
     ])(req, res, (err) => {
       if (err) return res.status(400).json({ message: err.message || "Erro no upload de arquivo" });
       next();
@@ -7132,6 +7842,7 @@ export async function registerRoutes(
       const fuelLevelPhoto = files?.fuelLevelPhotoFile?.[0] ? `/uploads/${files.fuelLevelPhotoFile[0].filename}` : undefined;
       const selfiePhoto = files?.selfiePhotoFile?.[0] ? `/uploads/${files.selfiePhotoFile[0].filename}` : undefined;
       const damagePhotos = files?.damagePhotoFiles?.map((f: Express.Multer.File) => `/uploads/${f.filename}`) ?? [];
+      const interiorPhotos = files?.interiorPhotoFiles?.map((f: Express.Multer.File) => `/uploads/${f.filename}`) ?? [];
 
       const updated = await storage.updateTransport(transportId, {
         checkinDateTime: new Date(),
@@ -7143,6 +7854,7 @@ export async function registerRoutes(
         checkinOdometerPhoto: odometerPhoto,
         checkinFuelLevelPhoto: fuelLevelPhoto,
         checkinDamagePhotos: damagePhotos,
+        checkinInteriorPhotos: interiorPhotos,
         checkinSelfiePhoto: selfiePhoto,
         checkinNotes: notes || null,
         status: "aguardando_saida",
@@ -7150,7 +7862,122 @@ export async function registerRoutes(
 
       await storage.updateVehicle(existingTransport.vehicleChassi, { status: "despachado" });
 
-      res.json({ message: "Check-in realizado com sucesso", transport: updated });
+      try {
+        const [existingSettlement] = await db
+          .select()
+          .from(expenseSettlements)
+          .where(eq(expenseSettlements.transportId, transportId))
+          .limit(1);
+
+        if (!existingSettlement) {
+          let advanceAmount: string | null = null;
+          const [proposalItem] = await db
+            .select()
+            .from(transportProposalItems)
+            .where(eq(transportProposalItems.transportId, transportId));
+          if (proposalItem) {
+            const [proposal] = await db
+              .select()
+              .from(transportProposals)
+              .where(eq(transportProposals.id, proposalItem.proposalId));
+            if (proposal?.advanceAmount) advanceAmount = String(proposal.advanceAmount);
+          }
+
+          await storage.createExpenseSettlement({
+            transportId,
+            driverId: driver.id,
+            status: "pendente",
+            advanceAmount,
+            routeDistance: existingTransport.routeDistanceKm ? `${existingTransport.routeDistanceKm} km` : null,
+            estimatedTolls: existingTransport.estimatedTolls || null,
+            estimatedFuel: existingTransport.estimatedFuel || null,
+          } as any);
+        }
+      } catch (settlementErr) {
+        console.error("Error auto-creating expense settlement on check-in:", settlementErr);
+      }
+
+      const [row] = await db
+        .select({
+          id: transports.id,
+          requestNumber: transports.requestNumber,
+          status: transports.status,
+          checkinDateTime: transports.checkinDateTime,
+          originName: yards.name,
+          originCity: yards.city,
+          originState: yards.state,
+          destinationName: deliveryLocations.name,
+          destinationCity: deliveryLocations.city,
+          destinationState: deliveryLocations.state,
+        })
+        .from(transports)
+        .leftJoin(yards, eq(transports.originYardId, yards.id))
+        .leftJoin(deliveryLocations, eq(transports.deliveryLocationId, deliveryLocations.id))
+        .where(eq(transports.id, transportId))
+        .limit(1);
+
+      const [settlement] = await db
+        .select()
+        .from(expenseSettlements)
+        .where(eq(expenseSettlements.transportId, transportId))
+        .limit(1);
+
+      let expensesPayload: any = null;
+      if (settlement) {
+        const items = await db
+          .select()
+          .from(expenseSettlementItems)
+          .where(eq(expenseSettlementItems.settlementId, settlement.id))
+          .orderBy(desc(expenseSettlementItems.createdAt));
+
+        const totalAmount = items.reduce(
+          (sum, it) => sum + parseFloat(it.amount || "0"),
+          0,
+        );
+
+        expensesPayload = {
+          settlementId: settlement.id,
+          status: settlement.status,
+          advanceAmount: settlement.advanceAmount,
+          totalExpenses: settlement.totalExpenses ?? totalAmount.toFixed(2),
+          balanceAmount: settlement.balanceAmount,
+          items: items.map((it) => ({
+            id: it.id,
+            type: it.type,
+            description: it.description,
+            currency: it.currency,
+            amount: it.amount,
+            photoUrl: it.photoUrl,
+            photoStatus: it.photoStatus,
+            photoRejectionReason: it.photoRejectionReason,
+            itemStatus: it.itemStatus,
+            approvedAmount: it.approvedAmount,
+            createdAt: it.createdAt,
+          })),
+        };
+      }
+
+      res.json({
+        id: row.id,
+        requestNumber: row.requestNumber,
+        origin: row.originName
+          ? {
+              name: row.originName,
+              city: row.originCity,
+              state: row.originState,
+            }
+          : null,
+        destination: row.destinationName
+          ? {
+              name: row.destinationName,
+              city: row.destinationCity,
+              state: row.destinationState,
+            }
+          : null,
+        status: row.status,
+        checkinDateTime: row.checkinDateTime,
+        expenses: expensesPayload,
+      });
     } catch (error: any) {
       console.error("Error performing external transport check-in:", error);
       res.status(500).json({ message: error.message || "Erro ao realizar check-in" });
@@ -7169,6 +7996,7 @@ export async function registerRoutes(
       { name: "fuelLevelPhotoFile", maxCount: 1 },
       { name: "selfiePhotoFile", maxCount: 1 },
       { name: "damagePhotoFiles", maxCount: 10 },
+      { name: "interiorPhotoFiles", maxCount: 10 },
     ])(req, res, (err) => {
       if (err) return res.status(400).json({ message: err.message || "Erro no upload de arquivo" });
       next();
@@ -7201,6 +8029,7 @@ export async function registerRoutes(
       const fuelLevelPhoto = files?.fuelLevelPhotoFile?.[0] ? `/uploads/${files.fuelLevelPhotoFile[0].filename}` : undefined;
       const selfiePhoto = files?.selfiePhotoFile?.[0] ? `/uploads/${files.selfiePhotoFile[0].filename}` : undefined;
       const damagePhotos = files?.damagePhotoFiles?.map((f: Express.Multer.File) => `/uploads/${f.filename}`) ?? [];
+      const interiorPhotos = files?.interiorPhotoFiles?.map((f: Express.Multer.File) => `/uploads/${f.filename}`) ?? [];
 
       const updated = await storage.updateTransport(transportId, {
         checkoutDateTime: new Date(),
@@ -7212,6 +8041,7 @@ export async function registerRoutes(
         checkoutOdometerPhoto: odometerPhoto,
         checkoutFuelLevelPhoto: fuelLevelPhoto,
         checkoutDamagePhotos: damagePhotos,
+        checkoutInteriorPhotos: interiorPhotos,
         checkoutSelfiePhoto: selfiePhoto,
         checkoutNotes: notes || null,
         status: "entregue",
@@ -8059,7 +8889,7 @@ expense_settlements: id, transport_id→transports.id, driver_id→drivers.id,
   reviewed_by_user_id→system_users.id, return_reason, created_at
 
 expense_settlement_items: id, settlement_id→expense_settlements.id,
-  type (pedagio|combustivel|alimentacao|hospedagem|manutencao|multa|estacionamento|lavagem|outros),
+  type (pedagio|combustivel|alimentacao|hospedagem|manutencao|multa|estacionamento|lavagem|passagem|outros),
   description, currency (BRL|ARS|CLP|PEN|UYU), amount,
   photo_url, photo_status (ok|borrada|ilegivel), photo_rejection_reason,
   item_status (pendente|aprovado|reprovado), approved_amount, created_at
@@ -8259,6 +9089,9 @@ Não inclua explicações, apenas o JSON.`,
     const vars: Record<string, string> = {
       "{{motorista.nome}}": driver?.name || "",
       "{{motorista.cpf}}": driver?.cpf || "",
+      "{{motorista.rg}}": driver?.rg || "",
+      "{{motorista.cnpj}}": driver?.cnpj || "",
+      "{{motorista.razaoSocial}}": driver?.companyName || "",
       "{{motorista.email}}": driver?.email || "",
       "{{motorista.telefone}}": driver?.phone || "",
       "{{motorista.dataNascimento}}": formatDate(driver?.birthDate),
